@@ -47,23 +47,24 @@ export const widgetRouter = router({
   byId: protectedProcedure
     .input(z.object({ id: z.number() }))
     .query(async ({ ctx, input }) => {
-      const [w] = await db.select().from(widget).where(eq(widget.id, input.id));
+      const [result] = await db
+        .select({
+          widget: widget,
+          workspace: workspace,
+        })
+        .from(widget)
+        .innerJoin(workspace, eq(widget.workspaceId, workspace.id))
+        .where(eq(widget.id, input.id));
 
-      if (!w) {
+      if (!result) {
         return null;
       }
 
-      // Verify ownership through workspace
-      const [ws] = await db
-        .select()
-        .from(workspace)
-        .where(eq(workspace.id, w.workspaceId));
-
-      if (!ws || ws.ownerId !== ctx.user.id) {
+      if (result.workspace.ownerId !== ctx.user.id) {
         return null;
       }
 
-      return w;
+      return result.widget;
     }),
 
   update: protectedProcedure
@@ -76,25 +77,25 @@ export const widgetRouter = router({
       })
     )
     .mutation(async ({ ctx, input }) => {
-      // Get current widget
-      const [currentWidget] = await db
-        .select()
+      // Get current widget and verify ownership
+      const [result] = await db
+        .select({
+          widget: widget,
+          workspace: workspace,
+        })
         .from(widget)
+        .innerJoin(workspace, eq(widget.workspaceId, workspace.id))
         .where(eq(widget.id, input.widgetId));
 
-      if (!currentWidget) {
+      if (!result) {
         throw new Error("Widget not found");
       }
 
-      // Verify ownership through workspace
-      const [ws] = await db
-        .select()
-        .from(workspace)
-        .where(eq(workspace.id, currentWidget.workspaceId));
-
-      if (!ws || ws.ownerId !== ctx.user.id) {
+      if (result.workspace.ownerId !== ctx.user.id) {
         throw new Error("Unauthorized");
       }
+
+      const currentWidget = result.widget;
 
       // Apply patch to current value
       const currentValue = (currentWidget.value as object) || {};
@@ -158,27 +159,25 @@ export const widgetRouter = router({
     )
     .query(async ({ ctx, input }) => {
       // Get widget and verify ownership
-      const [w] = await db.select().from(widget).where(eq(widget.id, input.widgetId));
+      const [result] = await db
+        .select({
+          widgetUpdate: widgetUpdate,
+          workspace: workspace,
+        })
+        .from(widgetUpdate)
+        .innerJoin(widget, eq(widgetUpdate.widgetId, widget.id))
+        .innerJoin(workspace, eq(widget.workspaceId, workspace.id))
+        .where(eq(widgetUpdate.widgetId, input.widgetId));
 
-      if (!w) {
+      if (!result) {
         throw new Error("Widget not found");
       }
 
-      const [ws] = await db
-        .select()
-        .from(workspace)
-        .where(eq(workspace.id, w.workspaceId));
-
-      if (!ws || ws.ownerId !== ctx.user.id) {
+      if (result.workspace.ownerId !== ctx.user.id) {
         throw new Error("Unauthorized");
       }
 
-      return db
-        .select()
-        .from(widgetUpdate)
-        .where(eq(widgetUpdate.widgetId, input.widgetId))
-        .orderBy(desc(widgetUpdate.createdAt))
-        .limit(input.limit);
+      return result.widgetUpdate;
     }),
 
   // WebSocket subscription for real-time updates
